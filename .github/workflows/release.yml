@@ -1,0 +1,49 @@
+# Builds NagaShift.dmg on GitHub's own Mac from the code in this repository.
+# To start it: Actions > Release > Run workflow. It makes a draft release to check
+# and publish. The version comes from the VERSION line in nagashift.sh.
+name: Release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write      # create the draft release
+  id-token: write      # sign the proof of where the file was built
+  attestations: write  # store that proof
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Read the version
+        run: |
+          version="$(sed -n 's/^VERSION="\([0-9.]*\)"$/\1/p' nagashift.sh)"
+          test -n "$version"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: bash nagashift.sh package
+
+      - name: Check the result
+        run: |
+          hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg" dist/NagaShift.dmg
+          codesign --verify --strict --verbose=2 "$RUNNER_TEMP/dmg/NagaShift.app"
+          lipo -archs "$RUNNER_TEMP/dmg/NagaShift.app/Contents/MacOS/NagaShift"
+          otool -L "$RUNNER_TEMP/dmg/NagaShift.app/Contents/MacOS/NagaShift"
+          hdiutil detach "$RUNNER_TEMP/dmg"
+
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/NagaShift.dmg
+
+      - name: Make a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "v$VERSION" dist/NagaShift.dmg dist/NagaShift.dmg.sha256
+          --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --title "NagaShift $VERSION"
+          --notes "Download NagaShift.dmg and follow Read Me First inside it. macOS shows a warning the first time; the README explains why."
